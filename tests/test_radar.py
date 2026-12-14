@@ -1,7 +1,9 @@
 """Radar projection tests."""
 
+import base64
 from io import BytesIO
 from unittest.mock import AsyncMock
+from urllib.parse import parse_qs, urlparse
 
 import pytest
 from aiohttp import ClientSession
@@ -40,20 +42,51 @@ def test_view_stays_on_canvas(latitude: float, longitude: float) -> None:
     assert right - left == 768 and bottom - top == 768
 
 
-def test_radar_sprites_use_even_zl7_names() -> None:
-    # Nuremberg sits in ZL7 tile (67, 43); its sprite is named after (66, 42).
+def test_radar_tiles_are_zoom7_tiles_around_location() -> None:
+    # Nuremberg sits in zoom-7 tile (67, 43).
     renderer = RadarRenderer(None, 49.444, 11.09)  # type: ignore[arg-type]
-    assert (66, 42) in renderer._radar_tiles
-    assert all(x % 2 == 0 and y % 2 == 0 for x, y in renderer._radar_tiles)
+    assert (67, 43) in renderer._radar_tiles
     assert len(set(renderer._radar_tiles)) == len(renderer._radar_tiles)
 
 
-async def test_radar_sprites_are_placed_at_their_position() -> None:
+async def test_radar_layer_requests_sprite_quadrant() -> None:
+    renderer = RadarRenderer(None, 49.444, 11.09)  # type: ignore[arg-type]
+    seen: list[str] = []
+
+    class _Response:
+        async def __aenter__(self) -> _Response:
+            return self
+
+        async def __aexit__(self, *args: object) -> None:
+            return None
+
+        def raise_for_status(self) -> None:
+            return None
+
+        async def read(self) -> bytes:
+            return b"x"
+
+    class _Session:
+        def get(self, url: str, **kwargs: object) -> _Response:
+            seen.append(url)
+            return _Response()
+
+    renderer.session = _Session()  # type: ignore[assignment]
+    layer = {"ptypPath": "p/", "path": "rain", "timePath": ["2026", "12"]}
+    step = {"id": "t", "layers": {"europe": {"rain": layer}, "global": {"rain": layer}}}
+    await renderer._radar_layer(step, 67, 43)
+    tiles = parse_qs(urlparse(seen[0]).query)["tiles"][0]
+    descriptor = base64.b64decode(tiles).decode()
+    assert descriptor.startswith("r|2;;1;1;false|")
+    assert "/ZL7/522/sprite/66_42.png" in descriptor
+
+
+async def test_radar_tiles_are_placed_at_their_position() -> None:
     async with ClientSession() as session:
         renderer = RadarRenderer(session, 49.444, 11.09)
-        # Only the sprite east of Nuremberg (ZL7 68-69 / 42-43) carries rain. Its west
-        # edge, zoom-8 pixel 68 * 512, lies 15 px east of the city at this latitude.
-        layers = [_png("#ff0000") if tile == (68, 42) else b"" for tile in renderer._radar_tiles]
+        # Only zoom-7 tile (68, 43), east of Nuremberg, carries rain. Its west edge,
+        # zoom-8 pixel 68 * 512, lies 15 px east of the city at this longitude.
+        layers = [_png("#ff0000") if tile == (68, 43) else b"" for tile in renderer._radar_tiles]
         image = renderer._compose_frame(_base_map(renderer), layers, "t")
     assert image.getpixel((384 + 30, 384))[:3] == (255, 0, 0)
     assert image.getpixel((384 - 30, 384))[:3] != (255, 0, 0)

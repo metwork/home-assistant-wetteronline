@@ -25,9 +25,10 @@ METADATA_URL = "https://tiles.wo-cloud.com/metadata"
 COMPOSITE_URL = "https://tiles.wo-cloud.com/composite"
 OSM_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
 OSM_TILE = 256
-# A WetterOnline radar sprite is a 512 px image named after an even ZL7 (zoom 7) tile
-# and covering 2x2 ZL7 tiles, i.e. 1024x1024 px at OSM zoom 8. Odd names come back empty.
-SPRITE_SIZE = 1024
+# WetterOnline stores radar as ZL7 sprites named after even zoom-7 tile numbers; each
+# holds 2x2 zoom-7 tiles. The composite endpoint cuts one of them out ("2;;<dx>;<dy>")
+# and returns it as 512 px, which is exactly that tile at OSM zoom 8.
+RADAR_TILE = 512
 VIEW_SIZE = 768
 HEADERS = {
     "User-Agent": "HomeAssistant-WetterOnline/2.0 (+https://github.com/GLG9/home-assistant-wetteronline)"
@@ -76,10 +77,9 @@ class RadarRenderer:
         self._left, self._top = (px - half) // OSM_TILE, (py - half) // OSM_TILE
         self._cols = (px + half - 1) // OSM_TILE - self._left + 1
         self._rows = (py + half - 1) // OSM_TILE - self._top + 1
-        sprite_xs = range((px - half) // SPRITE_SIZE, (px + half - 1) // SPRITE_SIZE + 1)
-        sprite_ys = range((py - half) // SPRITE_SIZE, (py + half - 1) // SPRITE_SIZE + 1)
-        self._sprites = [(sx, sy) for sy in sprite_ys for sx in sprite_xs]
-        self._radar_tiles = [(sx * 2, sy * 2) for sx, sy in self._sprites]
+        tile_xs = range((px - half) // RADAR_TILE, (px + half - 1) // RADAR_TILE + 1)
+        tile_ys = range((py - half) // RADAR_TILE, (py + half - 1) // RADAR_TILE + 1)
+        self._radar_tiles = [(tx, ty) for ty in tile_ys for tx in tile_xs]
         marker_x = px - self._left * OSM_TILE
         marker_y = py - self._top * OSM_TILE
         self._marker = (marker_x, marker_y)
@@ -128,14 +128,15 @@ class RadarRenderer:
         canvas.save(out, "PNG")
         return out.getvalue()
 
-    async def _radar_layer(self, timestep: dict[str, Any], x7: int, y7: int) -> bytes:
+    async def _radar_layer(self, timestep: dict[str, Any], tile_x: int, tile_y: int) -> bytes:
+        x7, y7 = tile_x // 2 * 2, tile_y // 2 * 2
         layers = timestep.get("layers") or {}
         europe = (layers.get("europe") or {}).get("rain")
         global_layer = (layers.get("global") or {}).get("rain")
         if not europe or not global_layer:
             raise ValueError("No WetterOnline radar layer for this timestep")
         descriptor = (
-            f"r|2;;0;1;false|{_layer_path(europe)}/ZL7/522/sprite/{x7}_{y7}.png;"
+            f"r|2;;{tile_x % 2};{tile_y % 2};false|{_layer_path(europe)}/ZL7/522/sprite/{x7}_{y7}.png;"
             f"{_layer_path(global_layer)}/ZL7/522/border/{x7}_{y7}.png"
         )
         params = {
@@ -161,17 +162,18 @@ class RadarRenderer:
     def _compose_frame(self, base: bytes, radar_layers: list[bytes], label: str) -> Image.Image:
         image = Image.open(BytesIO(base)).convert("RGBA")
         width, height = image.size
-        for (sx, sy), radar in zip(self._sprites, radar_layers, strict=True):
+        for (tx, ty), radar in zip(self._radar_tiles, radar_layers, strict=True):
             if not radar:
                 continue
-            ox = sx * SPRITE_SIZE - self._left * OSM_TILE
-            oy = sy * SPRITE_SIZE - self._top * OSM_TILE
+            ox = tx * RADAR_TILE - self._left * OSM_TILE
+            oy = ty * RADAR_TILE - self._top * OSM_TILE
             x0, y0 = max(ox, 0), max(oy, 0)
-            x1, y1 = min(ox + SPRITE_SIZE, width), min(oy + SPRITE_SIZE, height)
+            x1, y1 = min(ox + RADAR_TILE, width), min(oy + RADAR_TILE, height)
             if x1 <= x0 or y1 <= y0:
                 continue
             layer = Image.open(BytesIO(radar)).convert("RGBA")
-            layer = layer.resize((SPRITE_SIZE, SPRITE_SIZE), Image.Resampling.BILINEAR)
+            if layer.size != (RADAR_TILE, RADAR_TILE):
+                layer = layer.resize((RADAR_TILE, RADAR_TILE), Image.Resampling.BILINEAR)
             image.alpha_composite(layer, (x0, y0), (x0 - ox, y0 - oy, x1 - ox, y1 - oy))
         draw = ImageDraw.Draw(image)
         px, py = self._marker
