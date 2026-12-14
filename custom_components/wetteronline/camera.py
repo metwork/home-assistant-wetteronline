@@ -31,6 +31,8 @@ OSM_TILE = 256
 # and returns it as 512 px, which is exactly that tile at OSM zoom 8.
 RADAR_TILE = 512
 VIEW_SIZE = 768
+FRAME_MS = 1000
+LAST_FRAME_MS = 2500
 HEADERS = {
     "User-Agent": "HomeAssistant-WetterOnline/2.0 (+https://github.com/GLG9/home-assistant-wetteronline)"
 }
@@ -265,7 +267,7 @@ class RadarRenderer:
                     "GIF",
                     save_all=True,
                     append_images=[frame.convert("P") for frame in frames[1:]],
-                    duration=650,
+                    duration=[FRAME_MS] * (len(frames) - 1) + [LAST_FRAME_MS],
                     loop=0,
                     optimize=True,
                 )

@@ -139,6 +139,7 @@ async def test_animation_skips_unavailable_frames() -> None:
     image = Image.open(BytesIO(animation))
     assert image.format == "GIF"
     assert image.n_frames == 1
+    assert image.info["duration"] == 2500
 
 
 def test_step_time_is_local_clock_time() -> None:
