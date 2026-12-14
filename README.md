@@ -52,6 +52,11 @@ The exact entities depend on the data WetterOnline provides for the selected loc
 
 ### Home Assistant 2026.11 and later (Marketplace)
 
+[![Open your Home Assistant instance and open this repository in the Marketplace.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=metwork&repository=home-assistant-wetteronline&category=integration)
+
+The button opens this repository in the Marketplace; then continue with step 3.
+Without the button:
+
 1. Open **Settings → Marketplace**. If asked, read and accept the notice about
    community projects.
 2. Choose **Add from link** and enter
@@ -70,6 +75,8 @@ The exact entities depend on the data WetterOnline provides for the selected loc
 5. Select **Integration** as the category and choose **Add**.
 6. Open **WetterOnline**, select **Download**.
 7. Restart Home Assistant.
+
+The button above works with HACS as well.
 
 ### Switching from the original repository
 
