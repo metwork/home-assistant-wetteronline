@@ -11,7 +11,7 @@ from aiohttp import ClientSession
 from homeassistant.util import dt as dt_util
 from PIL import Image
 
-from custom_components.wetteronline.camera import RadarRenderer, _step_time, _tile
+from custom_components.wetteronline.camera import RadarRenderer, _animation_steps, _step_time, _tile
 
 
 def test_web_mercator_tile() -> None:
@@ -151,3 +151,11 @@ def test_step_time_is_local_clock_time() -> None:
     finally:
         dt_util.set_default_time_zone(previous)
     assert _step_time("not-a-time") == "not-a-time"
+
+
+def test_animation_starts_one_hour_before_current_step() -> None:
+    ids = [f"20261214-{h:02d}{m:02d}-1" for h in range(11, 15) for m in (0, 15, 30, 45)]
+    metadata = {"defaultIndex": ids.index("20261214-1330-1"), "timesteps": [{"id": i} for i in ids]}
+    steps = _animation_steps(metadata)
+    assert steps[0]["id"] == "20261214-1230-1"
+    assert "20261214-1330-1" in [step["id"] for step in steps]

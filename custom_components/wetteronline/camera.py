@@ -33,6 +33,7 @@ RADAR_TILE = 512
 VIEW_SIZE = 768
 FRAME_MS = 1000
 LAST_FRAME_MS = 2500
+ANIMATION_HISTORY = timedelta(hours=1)
 HEADERS = {
     "User-Agent": "HomeAssistant-WetterOnline/2.0 (+https://github.com/GLG9/home-assistant-wetteronline)"
 }
@@ -57,13 +58,34 @@ def _world_pixels(latitude: float, longitude: float, zoom: int = 8) -> tuple[flo
     )
 
 
-def _step_time(step_id: str) -> str:
-    """Return a radar timestep id such as 20261214-1335-1 as local HH:MM."""
+def _step_datetime(step_id: str) -> datetime | None:
+    """Return the UTC time of a radar timestep id such as 20261214-1335-1."""
     try:
-        moment = datetime.strptime(step_id[:13], "%Y%m%d-%H%M").replace(tzinfo=UTC)
+        return datetime.strptime(step_id[:13], "%Y%m%d-%H%M").replace(tzinfo=UTC)
     except ValueError:
-        return step_id
-    return dt_util.as_local(moment).strftime("%H:%M")
+        return None
+
+
+def _step_time(step_id: str) -> str:
+    """Return a radar timestep id as local HH:MM."""
+    moment = _step_datetime(step_id)
+    return dt_util.as_local(moment).strftime("%H:%M") if moment else step_id
+
+
+def _animation_steps(metadata: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return the timesteps from one hour before the current one onwards."""
+    timesteps = metadata["timesteps"]
+    index = int(metadata["defaultIndex"])
+    current = _step_datetime(str(timesteps[index]["id"]))
+    start = max(0, index - 4)
+    if current is not None:
+        start = index
+        for candidate in range(index - 1, -1, -1):
+            moment = _step_datetime(str(timesteps[candidate]["id"]))
+            if moment is None or moment < current - ANIMATION_HISTORY:
+                break
+            start = candidate
+    return timesteps[start : index + 7]
 
 
 def _font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
@@ -246,8 +268,7 @@ class RadarRenderer:
         async with self._lock:
             try:
                 metadata, base = await asyncio.gather(self._metadata(), self._base_map())
-                index = int(metadata["defaultIndex"])
-                steps = metadata["timesteps"][max(0, index - 6) : index + 7]
+                steps = _animation_steps(metadata)
                 layers = await asyncio.gather(
                     *(self._radar_layers(step) for step in steps), return_exceptions=True
                 )
