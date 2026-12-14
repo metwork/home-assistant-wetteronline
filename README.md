@@ -1,16 +1,33 @@
 # WetterOnline for Home Assistant
 
-[![GitHub Release](https://img.shields.io/github/v/release/GLG9/home-assistant-wetteronline)](https://github.com/GLG9/home-assistant-wetteronline/releases)
-[![Validate](https://github.com/GLG9/home-assistant-wetteronline/actions/workflows/validate.yml/badge.svg)](https://github.com/GLG9/home-assistant-wetteronline/actions/workflows/validate.yml)
-[![HACS Custom](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://hacs.xyz/)
+[![Validate](https://github.com/metwork/home-assistant-wetteronline/actions/workflows/validate.yml/badge.svg)](https://github.com/metwork/home-assistant-wetteronline/actions/workflows/validate.yml)
 
 Unofficial Home Assistant integration for the freely accessible location pages on
 [WetterOnline](https://www.wetteronline.de/). No account or API key is required.
+
+This is a fork of [GLG9/home-assistant-wetteronline](https://github.com/GLG9/home-assistant-wetteronline).
+It keeps the original integration and adds the changes listed under
+[Changes in this fork](#changes-in-this-fork).
 
 > [!IMPORTANT]
 > WetterOnline does not provide a supported public API. This integration reads
 > structured data embedded in the public website. Website changes can temporarily
 > break individual entities until the integration is updated.
+
+## Changes in this fork
+
+- **Radar shows the right place.** The radar cameras requested the wrong part of
+  WetterOnline's radar tiles, so most of the image showed rain from somewhere else,
+  with visible seams. Each tile is now requested and placed correctly.
+- **No black band.** The map behind the radar always covers the full image,
+  wherever the location lies.
+- **Local time on every frame.** The time of each radar image is shown at the top
+  left in Home Assistant's time zone, as on WetterOnline.
+- **Calmer animation.** The animated radar covers the last hour, shows each frame
+  for one second and holds the newest frame for 2.5 seconds.
+
+The radar fix is offered upstream as a pull request. If it is merged and released
+there, you can switch back to the original repository.
 
 ## Features
 
@@ -31,33 +48,45 @@ Unofficial Home Assistant integration for the freely accessible location pages o
 
 The exact entities depend on the data WetterOnline provides for the selected location.
 
-## Installation with HACS
+## Installation
 
-### Recommended: add the repository automatically
+### Home Assistant 2026.11 and later (Marketplace)
 
-HACS must already be installed and configured in Home Assistant.
-
-[![Open your Home Assistant instance and open this repository in HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=GLG9&repository=home-assistant-wetteronline&category=integration)
-
-1. Select **Open link** and choose your Home Assistant instance.
-2. HACS opens the WetterOnline repository.
-3. Select **Download** and install the latest release.
-4. Restart Home Assistant when HACS asks you to do so.
+1. Open **Settings → Marketplace**. If asked, read and accept the notice about
+   community projects.
+2. Choose **Add from link** and enter
+   `https://github.com/metwork/home-assistant-wetteronline` with the category
+   **Integration**. A GitHub account must be connected in the Marketplace for this.
+3. Open **WetterOnline** and select **Download**.
+4. Restart Home Assistant.
 5. Continue with [Configure the integration](#configure-the-integration).
 
-### Add the custom repository manually
+### Home Assistant 2026.10 and earlier (HACS)
 
 1. Open **HACS** in Home Assistant.
 2. Select the three-dot menu in the upper-right corner.
 3. Select **Custom repositories**.
-4. Enter `https://github.com/GLG9/home-assistant-wetteronline`.
+4. Enter `https://github.com/metwork/home-assistant-wetteronline`.
 5. Select **Integration** as the category and choose **Add**.
-6. Open **WetterOnline**, select **Download**, and install the latest release.
+6. Open **WetterOnline**, select **Download**.
 7. Restart Home Assistant.
 
-## Manual installation without HACS
+### Switching from the original repository
 
-1. Download the source code for the latest release.
+The Marketplace and HACS install only one repository per integration folder. To
+switch from `GLG9/home-assistant-wetteronline` to this fork:
+
+1. Note your WetterOnline locations.
+2. Remove the WetterOnline entries under **Settings → Devices & services**.
+3. Uninstall the original repository, then install this fork as described above.
+4. Restart Home Assistant and add your locations again.
+
+Home Assistant restores the previous entity IDs when the same locations are added
+again shortly afterwards, so dashboards and automations keep working.
+
+### Manual installation
+
+1. Download the source code of this repository.
 2. Copy `custom_components/wetteronline` into your Home Assistant configuration so
    the final path is `/config/custom_components/wetteronline`.
 3. Restart Home Assistant.
@@ -98,8 +127,11 @@ To change an existing location, open the integration entry and select
 - Verify that Home Assistant can reach `www.wetteronline.de`.
 - Try a complete WetterOnline location URL instead of only a city name.
 - Check whether the public WetterOnline page for the location is available.
-- Download the latest release because WetterOnline website changes may require a
-  parser update.
+
+### The radar is empty or outdated
+
+- The radar needs `tiles.wo-cloud.com` and `tile.openstreetmap.org` to be reachable.
+- Radar images are cached for five minutes.
 
 When reporting a problem, attach the integration diagnostics from
 **Settings → Devices & services → WetterOnline → Download diagnostics**. Remove any
@@ -110,6 +142,9 @@ information you do not want to share before uploading it publicly.
 All weather data is provided by WetterOnline. The radar uses WetterOnline
 precipitation layers over map data from © OpenStreetMap contributors. This project is
 not affiliated with or endorsed by WetterOnline.
+
+The integration was written by [GLG9](https://github.com/GLG9); this fork only adds
+the changes listed above.
 
 ## Development
 

@@ -35,7 +35,7 @@ FRAME_MS = 1000
 LAST_FRAME_MS = 2500
 ANIMATION_HISTORY = timedelta(hours=1)
 HEADERS = {
-    "User-Agent": "HomeAssistant-WetterOnline/2.0 (+https://github.com/GLG9/home-assistant-wetteronline)"
+    "User-Agent": "HomeAssistant-WetterOnline/2.0 (+https://github.com/metwork/home-assistant-wetteronline)"
 }
 
 

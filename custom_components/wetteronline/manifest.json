@@ -1,12 +1,12 @@
 {
   "domain": "wetteronline",
   "name": "WetterOnline",
-  "codeowners": ["@GLG9"],
+  "codeowners": ["@metwork"],
   "config_flow": true,
-  "documentation": "https://github.com/GLG9/home-assistant-wetteronline",
+  "documentation": "https://github.com/metwork/home-assistant-wetteronline",
   "integration_type": "service",
   "iot_class": "cloud_polling",
-  "issue_tracker": "https://github.com/GLG9/home-assistant-wetteronline/issues",
+  "issue_tracker": "https://github.com/metwork/home-assistant-wetteronline/issues",
   "requirements": [],
-  "version": "2.1.2"
+  "version": "2.1.3"
 }

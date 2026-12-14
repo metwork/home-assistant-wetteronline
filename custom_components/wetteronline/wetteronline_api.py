@@ -17,7 +17,7 @@ SEARCH_URL: Final = "https://search.prod.geo.wo-cloud.com/v1/autosuggest"
 HTTP_HEADERS: Final = {
     "Accept": "text/html,application/json",
     "Accept-Encoding": "gzip",
-    "User-Agent": "HomeAssistant-WetterOnline/2.0 (+https://github.com/GLG9/home-assistant-wetteronline)",
+    "User-Agent": "HomeAssistant-WetterOnline/2.0 (+https://github.com/metwork/home-assistant-wetteronline)",
 }
 
 
