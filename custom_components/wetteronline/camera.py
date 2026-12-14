@@ -24,6 +24,9 @@ from .coordinator import WeatherOnlineDataUpdateCoordinator
 METADATA_URL = "https://tiles.wo-cloud.com/metadata"
 COMPOSITE_URL = "https://tiles.wo-cloud.com/composite"
 OSM_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+OSM_TILE = 256
+RADAR_TILE = 512
+VIEW_SIZE = 768
 HEADERS = {
     "User-Agent": "HomeAssistant-WetterOnline/2.0 (+https://github.com/GLG9/home-assistant-wetteronline)"
 }
@@ -35,6 +38,16 @@ def _tile(latitude: float, longitude: float, zoom: int = 8) -> tuple[int, int]:
     return (
         int((longitude + 180.0) / 360.0 * n),
         int((1.0 - math.asinh(math.tan(lat)) / math.pi) / 2.0 * n),
+    )
+
+
+def _world_pixels(latitude: float, longitude: float, zoom: int = 8) -> tuple[float, float]:
+    """Return the Web Mercator pixel position at the given zoom level."""
+    lat = math.radians(max(min(latitude, 85.0511), -85.0511))
+    size = OSM_TILE * 2**zoom
+    return (
+        (longitude + 180.0) / 360.0 * size,
+        (1.0 - math.asinh(math.tan(lat)) / math.pi) / 2.0 * size,
     )
 
 
@@ -53,19 +66,26 @@ class RadarRenderer:
         self._current: tuple[datetime, bytes] | None = None
         self._animation: tuple[datetime, bytes] | None = None
         self._lock = asyncio.Lock()
-        tile_x, tile_y = _tile(latitude, longitude)
-        block_x, block_y = tile_x // 2 * 2, tile_y // 2 * 2
-        world_x = (longitude + 180.0) / 360.0 * 256
-        lat_rad = math.radians(latitude)
-        world_y = (1.0 - math.asinh(math.tan(lat_rad)) / math.pi) / 2.0 * 256
-        local_x, local_y = (world_x - block_x) * 256, (world_y - block_y) * 256
-        self._left = block_x - 2 if local_x < 384 else block_x
-        self._top = block_y - 2 if local_y < 384 else block_y
-        marker_x = int((world_x - self._left) * 256)
-        marker_y = int((world_y - self._top) * 256)
+        world_x, world_y = _world_pixels(latitude, longitude)
+        half = VIEW_SIZE // 2
+        # WetterOnline serves radar as ZL7 tiles; one ZL7 tile covers 2x2 OSM zoom-8 tiles
+        # (512 px). Fetch every ZL7 tile the 768 px view touches, so the crop never leaves
+        # the canvas, wherever the location sits inside its tile.
+        x_first = math.floor((world_x - half) / RADAR_TILE)
+        x_last = math.floor((world_x + half - 1) / RADAR_TILE)
+        y_first = math.floor((world_y - half) / RADAR_TILE)
+        y_last = math.floor((world_y + half - 1) / RADAR_TILE)
+        self._radar_tiles = [
+            (x7, y7) for y7 in range(y_first, y_last + 1) for x7 in range(x_first, x_last + 1)
+        ]
+        self._radar_origin = (x_first, y_first)
+        self._left, self._top = x_first * 2, y_first * 2
+        self._cols = (x_last - x_first + 1) * 2
+        self._rows = (y_last - y_first + 1) * 2
+        marker_x = int(world_x - x_first * RADAR_TILE)
+        marker_y = int(world_y - y_first * RADAR_TILE)
         self._marker = (marker_x, marker_y)
-        self._crop = (marker_x - 384, marker_y - 384, marker_x + 384, marker_y + 384)
-        self._origins = [(self._left + dx, self._top + dy) for dy in (0, 2) for dx in (0, 2)]
+        self._crop = (marker_x - half, marker_y - half, marker_x + half, marker_y + half)
 
     async def _metadata(self) -> dict[str, Any]:
         async with self.session.get(
@@ -86,8 +106,8 @@ class RadarRenderer:
             return self._base
         urls = [
             OSM_URL.format(z=8, x=self._left + dx, y=self._top + dy)
-            for dy in range(4)
-            for dx in range(4)
+            for dy in range(self._rows)
+            for dx in range(self._cols)
         ]
 
         async def fetch(url: str) -> bytes:
@@ -100,16 +120,17 @@ class RadarRenderer:
         return self._base
 
     def _compose_base(self, tiles: list[bytes]) -> bytes:
-        canvas = Image.new("RGBA", (1024, 1024))
+        canvas = Image.new("RGBA", (self._cols * OSM_TILE, self._rows * OSM_TILE))
         for index, raw in enumerate(tiles):
             image = Image.open(BytesIO(raw)).convert("RGBA")
-            canvas.alpha_composite(image, ((index % 4) * 256, (index // 4) * 256))
+            canvas.alpha_composite(
+                image, ((index % self._cols) * OSM_TILE, (index // self._cols) * OSM_TILE)
+            )
         out = BytesIO()
         canvas.save(out, "PNG")
         return out.getvalue()
 
-    async def _radar_layer(self, timestep: dict[str, Any], x0: int, y0: int) -> bytes:
-        x7, y7 = x0 // 4 * 2, y0 // 4 * 2
+    async def _radar_layer(self, timestep: dict[str, Any], x7: int, y7: int) -> bytes:
         layers = timestep.get("layers") or {}
         europe = (layers.get("europe") or {}).get("rain")
         global_layer = (layers.get("global") or {}).get("rain")
@@ -134,17 +155,21 @@ class RadarRenderer:
 
     async def _radar_layers(self, timestep: dict[str, Any]) -> list[bytes]:
         layers = await asyncio.gather(
-            *(self._radar_layer(timestep, x, y) for x, y in self._origins),
+            *(self._radar_layer(timestep, x, y) for x, y in self._radar_tiles),
             return_exceptions=True,
         )
         return [layer if isinstance(layer, bytes) else b"" for layer in layers]
 
     def _compose_frame(self, base: bytes, radar_layers: list[bytes], label: str) -> Image.Image:
         image = Image.open(BytesIO(base)).convert("RGBA")
-        for (x, y), radar in zip(self._origins, radar_layers, strict=True):
+        x_first, y_first = self._radar_origin
+        for (x7, y7), radar in zip(self._radar_tiles, radar_layers, strict=True):
             if radar:
-                layer = Image.open(BytesIO(radar)).convert("RGBA").resize((512, 512))
-                image.alpha_composite(layer, ((x - self._left) * 256, (y - self._top) * 256))
+                layer = Image.open(BytesIO(radar)).convert("RGBA")
+                layer = layer.resize((RADAR_TILE, RADAR_TILE))
+                image.alpha_composite(
+                    layer, ((x7 - x_first) * RADAR_TILE, (y7 - y_first) * RADAR_TILE)
+                )
         draw = ImageDraw.Draw(image)
         px, py = self._marker
         draw.ellipse(
@@ -155,8 +180,8 @@ class RadarRenderer:
         )
         image = image.crop(self._crop)
         draw = ImageDraw.Draw(image)
-        draw.rectangle((0, 738, 768, 768), fill=(0, 0, 0, 175))
-        draw.text((10, 746), f"{label} · WetterOnline · © OpenStreetMap", fill="white")
+        draw.rectangle((0, VIEW_SIZE - 30, VIEW_SIZE, VIEW_SIZE), fill=(0, 0, 0, 175))
+        draw.text((10, VIEW_SIZE - 22), f"{label} · WetterOnline · © OpenStreetMap", fill="white")
         return image
 
     async def current(self) -> bytes | None:
