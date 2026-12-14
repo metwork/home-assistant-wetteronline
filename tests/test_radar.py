@@ -4,12 +4,14 @@ import base64
 from io import BytesIO
 from unittest.mock import AsyncMock
 from urllib.parse import parse_qs, urlparse
+from zoneinfo import ZoneInfo
 
 import pytest
 from aiohttp import ClientSession
+from homeassistant.util import dt as dt_util
 from PIL import Image
 
-from custom_components.wetteronline.camera import RadarRenderer, _tile
+from custom_components.wetteronline.camera import RadarRenderer, _step_time, _tile
 
 
 def test_web_mercator_tile() -> None:
@@ -137,3 +139,14 @@ async def test_animation_skips_unavailable_frames() -> None:
     image = Image.open(BytesIO(animation))
     assert image.format == "GIF"
     assert image.n_frames == 1
+
+
+def test_step_time_is_local_clock_time() -> None:
+    previous = dt_util.get_default_time_zone()
+    dt_util.set_default_time_zone(ZoneInfo("Europe/Berlin"))
+    try:
+        assert _step_time("20261214-1335-1") == "14:35"
+        assert _step_time("20260712-2350-1") == "01:50"
+    finally:
+        dt_util.set_default_time_zone(previous)
+    assert _step_time("not-a-time") == "not-a-time"

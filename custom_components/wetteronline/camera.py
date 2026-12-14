@@ -15,7 +15,8 @@ from homeassistant.components.camera import Camera
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from PIL import Image, ImageDraw
+from homeassistant.util import dt as dt_util
+from PIL import Image, ImageDraw, ImageFont
 
 from . import WetterOnlineConfigEntry
 from .const import ATTRIBUTION
@@ -52,6 +53,22 @@ def _world_pixels(latitude: float, longitude: float, zoom: int = 8) -> tuple[flo
         (longitude + 180.0) / 360.0 * size,
         (1.0 - math.asinh(math.tan(lat)) / math.pi) / 2.0 * size,
     )
+
+
+def _step_time(step_id: str) -> str:
+    """Return a radar timestep id such as 20261214-1335-1 as local HH:MM."""
+    try:
+        moment = datetime.strptime(step_id[:13], "%Y%m%d-%H%M").replace(tzinfo=UTC)
+    except ValueError:
+        return step_id
+    return dt_util.as_local(moment).strftime("%H:%M")
+
+
+def _font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    try:
+        return ImageFont.load_default(size=size)
+    except TypeError, OSError:
+        return ImageFont.load_default()
 
 
 def _layer_path(layer: dict[str, Any]) -> str:
@@ -184,9 +201,21 @@ class RadarRenderer:
             width=3,
         )
         image = image.crop(self._crop)
-        draw = ImageDraw.Draw(image)
+        overlay = Image.new("RGBA", image.size, (0, 0, 0, 0))
+        draw = ImageDraw.Draw(overlay)
+        time_font = _font(30)
+        left, top, right, bottom = draw.textbbox((0, 0), label, font=time_font)
+        draw.rounded_rectangle(
+            (12, 12, 12 + right - left + 28, 12 + bottom - top + 22),
+            radius=10,
+            fill=(0, 0, 0, 160),
+        )
+        draw.text((26 - left, 23 - top), label, fill="white", font=time_font)
         draw.rectangle((0, VIEW_SIZE - 30, VIEW_SIZE, VIEW_SIZE), fill=(0, 0, 0, 175))
-        draw.text((10, VIEW_SIZE - 22), f"{label} · WetterOnline · © OpenStreetMap", fill="white")
+        draw.text(
+            (10, VIEW_SIZE - 22), "WetterOnline · © OpenStreetMap", fill="white", font=_font(13)
+        )
+        image.alpha_composite(overlay)
         return image
 
     async def current(self) -> bytes | None:
@@ -198,7 +227,9 @@ class RadarRenderer:
                 metadata, base = await asyncio.gather(self._metadata(), self._base_map())
                 step = metadata["timesteps"][metadata["defaultIndex"]]
                 radar = await self._radar_layers(step)
-                image = await asyncio.to_thread(self._compose_frame, base, radar, step["id"])
+                image = await asyncio.to_thread(
+                    self._compose_frame, base, radar, _step_time(step["id"])
+                )
                 out = BytesIO()
                 await asyncio.to_thread(image.convert("RGB").save, out, "PNG")
                 self._current = (datetime.now(UTC), out.getvalue())
@@ -219,7 +250,9 @@ class RadarRenderer:
                     *(self._radar_layers(step) for step in steps), return_exceptions=True
                 )
                 frames = [
-                    await asyncio.to_thread(self._compose_frame, base, layer, step["id"])
+                    await asyncio.to_thread(
+                        self._compose_frame, base, layer, _step_time(step["id"])
+                    )
                     for step, layer in zip(steps, layers, strict=True)
                     if isinstance(layer, list)
                 ]
