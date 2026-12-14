@@ -25,7 +25,9 @@ METADATA_URL = "https://tiles.wo-cloud.com/metadata"
 COMPOSITE_URL = "https://tiles.wo-cloud.com/composite"
 OSM_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
 OSM_TILE = 256
-RADAR_TILE = 512
+# A WetterOnline radar sprite is a 512 px image named after an even ZL7 (zoom 7) tile
+# and covering 2x2 ZL7 tiles, i.e. 1024x1024 px at OSM zoom 8. Odd names come back empty.
+SPRITE_SIZE = 1024
 VIEW_SIZE = 768
 HEADERS = {
     "User-Agent": "HomeAssistant-WetterOnline/2.0 (+https://github.com/GLG9/home-assistant-wetteronline)"
@@ -67,23 +69,19 @@ class RadarRenderer:
         self._animation: tuple[datetime, bytes] | None = None
         self._lock = asyncio.Lock()
         world_x, world_y = _world_pixels(latitude, longitude)
+        px, py = math.floor(world_x), math.floor(world_y)
         half = VIEW_SIZE // 2
-        # WetterOnline serves radar as ZL7 tiles; one ZL7 tile covers 2x2 OSM zoom-8 tiles
-        # (512 px). Fetch every ZL7 tile the 768 px view touches, so the crop never leaves
-        # the canvas, wherever the location sits inside its tile.
-        x_first = math.floor((world_x - half) / RADAR_TILE)
-        x_last = math.floor((world_x + half - 1) / RADAR_TILE)
-        y_first = math.floor((world_y - half) / RADAR_TILE)
-        y_last = math.floor((world_y + half - 1) / RADAR_TILE)
-        self._radar_tiles = [
-            (x7, y7) for y7 in range(y_first, y_last + 1) for x7 in range(x_first, x_last + 1)
-        ]
-        self._radar_origin = (x_first, y_first)
-        self._left, self._top = x_first * 2, y_first * 2
-        self._cols = (x_last - x_first + 1) * 2
-        self._rows = (y_last - y_first + 1) * 2
-        marker_x = int(world_x - x_first * RADAR_TILE)
-        marker_y = int(world_y - y_first * RADAR_TILE)
+        # The view spans [p - half, p + half) in zoom-8 pixels on both axes. Load exactly
+        # the OSM tiles and radar sprites that touch it.
+        self._left, self._top = (px - half) // OSM_TILE, (py - half) // OSM_TILE
+        self._cols = (px + half - 1) // OSM_TILE - self._left + 1
+        self._rows = (py + half - 1) // OSM_TILE - self._top + 1
+        sprite_xs = range((px - half) // SPRITE_SIZE, (px + half - 1) // SPRITE_SIZE + 1)
+        sprite_ys = range((py - half) // SPRITE_SIZE, (py + half - 1) // SPRITE_SIZE + 1)
+        self._sprites = [(sx, sy) for sy in sprite_ys for sx in sprite_xs]
+        self._radar_tiles = [(sx * 2, sy * 2) for sx, sy in self._sprites]
+        marker_x = px - self._left * OSM_TILE
+        marker_y = py - self._top * OSM_TILE
         self._marker = (marker_x, marker_y)
         self._crop = (marker_x - half, marker_y - half, marker_x + half, marker_y + half)
 
@@ -162,14 +160,19 @@ class RadarRenderer:
 
     def _compose_frame(self, base: bytes, radar_layers: list[bytes], label: str) -> Image.Image:
         image = Image.open(BytesIO(base)).convert("RGBA")
-        x_first, y_first = self._radar_origin
-        for (x7, y7), radar in zip(self._radar_tiles, radar_layers, strict=True):
-            if radar:
-                layer = Image.open(BytesIO(radar)).convert("RGBA")
-                layer = layer.resize((RADAR_TILE, RADAR_TILE))
-                image.alpha_composite(
-                    layer, ((x7 - x_first) * RADAR_TILE, (y7 - y_first) * RADAR_TILE)
-                )
+        width, height = image.size
+        for (sx, sy), radar in zip(self._sprites, radar_layers, strict=True):
+            if not radar:
+                continue
+            ox = sx * SPRITE_SIZE - self._left * OSM_TILE
+            oy = sy * SPRITE_SIZE - self._top * OSM_TILE
+            x0, y0 = max(ox, 0), max(oy, 0)
+            x1, y1 = min(ox + SPRITE_SIZE, width), min(oy + SPRITE_SIZE, height)
+            if x1 <= x0 or y1 <= y0:
+                continue
+            layer = Image.open(BytesIO(radar)).convert("RGBA")
+            layer = layer.resize((SPRITE_SIZE, SPRITE_SIZE), Image.Resampling.BILINEAR)
+            image.alpha_composite(layer, (x0, y0), (x0 - ox, y0 - oy, x1 - ox, y1 - oy))
         draw = ImageDraw.Draw(image)
         px, py = self._marker
         draw.ellipse(

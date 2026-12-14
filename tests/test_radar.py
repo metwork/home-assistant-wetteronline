@@ -40,29 +40,23 @@ def test_view_stays_on_canvas(latitude: float, longitude: float) -> None:
     assert right - left == 768 and bottom - top == 768
 
 
-def test_radar_tiles_are_zl7_tiles_around_location() -> None:
-    # Nuremberg sits in OSM zoom-8 tile (135, 87), i.e. ZL7 tile (67, 43).
+def test_radar_sprites_use_even_zl7_names() -> None:
+    # Nuremberg sits in ZL7 tile (67, 43); its sprite is named after (66, 42).
     renderer = RadarRenderer(None, 49.444, 11.09)  # type: ignore[arg-type]
-    assert (67, 43) in renderer._radar_tiles
+    assert (66, 42) in renderer._radar_tiles
+    assert all(x % 2 == 0 and y % 2 == 0 for x, y in renderer._radar_tiles)
     assert len(set(renderer._radar_tiles)) == len(renderer._radar_tiles)
-    xs = sorted({x for x, _ in renderer._radar_tiles})
-    ys = sorted({y for _, y in renderer._radar_tiles})
-    assert xs == list(range(xs[0], xs[-1] + 1))
-    assert ys == list(range(ys[0], ys[-1] + 1))
 
 
-async def test_radar_layers_are_placed_at_their_tile() -> None:
+async def test_radar_sprites_are_placed_at_their_position() -> None:
     async with ClientSession() as session:
         renderer = RadarRenderer(session, 49.444, 11.09)
-        tiles = renderer._radar_tiles
-        layers = [_png("#ff0000") if tile == (67, 43) else b"" for tile in tiles]
+        # Only the sprite east of Nuremberg (ZL7 68-69 / 42-43) carries rain. Its west
+        # edge, zoom-8 pixel 68 * 512, lies 15 px east of the city at this latitude.
+        layers = [_png("#ff0000") if tile == (68, 42) else b"" for tile in renderer._radar_tiles]
         image = renderer._compose_frame(_base_map(renderer), layers, "t")
-    x_first, y_first = renderer._radar_origin
-    left, top, _, _ = renderer._crop
-    # Centre of ZL7 tile (67, 43) in view coordinates must be red.
-    cx = (67 - x_first) * 512 + 256 - left
-    cy = (43 - y_first) * 512 + 256 - top
-    assert image.getpixel((cx, cy))[:3] == (255, 0, 0)
+    assert image.getpixel((384 + 30, 384))[:3] == (255, 0, 0)
+    assert image.getpixel((384 - 30, 384))[:3] != (255, 0, 0)
 
 
 async def test_current_radar_is_centered_and_cached() -> None:
